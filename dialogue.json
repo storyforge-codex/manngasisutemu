@@ -1,0 +1,24 @@
+{
+  "scene_id": "chapter1_scene1",
+  "title": "第1章 導入シーン",
+  "dialogue": [
+    {
+      "id": 1,
+      "speaker": "主人公",
+      "emotion": "normal",
+      "text": "ここが目的の場所か……。"
+    },
+    {
+      "id": 2,
+      "speaker": "ガイド",
+      "emotion": "smile",
+      "text": "ようこそ！準備ができたら声をかけてくださいね。"
+    },
+    {
+      "id": 3,
+      "speaker": "主人公",
+      "emotion": "determined",
+      "text": "ああ、すぐに出発しよう。"
+    }
+  ]
+}

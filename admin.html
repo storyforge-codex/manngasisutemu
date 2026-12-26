@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>会話データ管理（GitHub連携）</title>
+<style>
+  body { font-family: "Meiryo", sans-serif; max-width: 820px; margin: 30px auto; padding: 0 16px; background: #f7f9fc; color: #222; }
+  h1 { font-size: 1.4rem; border-bottom: 2px solid #2b6cb0; padding-bottom: 8px; }
+  .card { background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); margin-bottom: 20px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  label { display: block; font-weight: bold; margin-bottom: 4px; font-size: 0.9rem; }
+  input[type="text"], input[type="password"] { width: 100%; padding: 8px; font-size: 0.95rem; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
+  textarea { width: 100%; height: 340px; font-family: "Consolas", monospace; font-size: 0.95rem; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
+  button { padding: 10px 18px; font-size: 0.95rem; border: none; border-radius: 4px; cursor: pointer; background: #2b6cb0; color: #fff; margin-right: 8px; }
+  button:hover { background: #2c5282; }
+  button.secondary { background: #718096; }
+  .msg { margin-top: 12px; padding: 10px; border-radius: 4px; display: none; }
+  .msg.ok { display: block; background: #d4edda; color: #155724; }
+  .msg.err { display: block; background: #f8d7da; color: #721c24; }
+  .note { font-size: 0.85rem; color: #555; margin-top: 6px; line-height: 1.5; }
+</style>
+</head>
+<body>
+  <h1>会話データ管理画面（GitHub Pages用）</h1>
+
+  <div class="card">
+    <div class="grid">
+      <div>
+        <label for="owner">GitHubユーザー名</label>
+        <input type="text" id="owner" placeholder="例: your-username">
+      </div>
+      <div>
+        <label for="repo">リポジトリ名</label>
+        <input type="text" id="repo" placeholder="例: my-dialogue-site">
+      </div>
+      <div>
+        <label for="branch">ブランチ名</label>
+        <input type="text" id="branch" value="main">
+      </div>
+      <div>
+        <label for="filepath">JSONファイル名</label>
+        <input type="text" id="filepath" value="dialogue.json">
+      </div>
+    </div>
+
+    <div style="margin-top: 12px;">
+      <label for="token">管理用トークン（GitHub Personal Access Token）</label>
+      <input type="password" id="token" placeholder="github_pat_... または ghp_...">
+      <div class="note">
+        ※このトークンがパスワード代わりになります。ブラウザの入力欄に毎回入力するか、自分専用のPCでのみ使用してください。
+      </div>
+    </div>
+
+    <div style="margin-top: 12px;">
+      <button class="secondary" onclick="loadFromGitHub()">GitHubから現在のJSONを読込</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <label for="editor">会話JSONデータ編集</label>
+    <textarea id="editor" spellcheck="false"></textarea>
+
+    <div style="margin-top: 14px;">
+      <button onclick="saveToGitHub()">認証してGitHubに上書き保存</button>
+    </div>
+    <div id="status" class="msg"></div>
+  </div>
+
+<script>
+  let currentSha = null;
+
+  (function autoFillRepoInfo() {
+    const host = window.location.hostname;
+    const pathParts = window.location.pathname.split("/").filter(Boolean);
+    if (host.endsWith(".github.io")) {
+      document.getElementById("owner").value = host.replace(".github.io", "");
+      if (pathParts.length > 0 && !pathParts[0].endsWith(".html")) {
+        document.getElementById("repo").value = pathParts[0];
+      }
+    }
+  })();
+
+  function showMsg(text, isOk) {
+    const el = document.getElementById("status");
+    el.textContent = text;
+    el.className = "msg " + (isOk ? "ok" : "err");
+  }
+
+  function getConfig() {
+    return {
+      owner: document.getElementById("owner").value.trim(),
+      repo: document.getElementById("repo").value.trim(),
+      branch: document.getElementById("branch").value.trim() || "main",
+      path: document.getElementById("filepath").value.trim() || "dialogue.json",
+      token: document.getElementById("token").value.trim()
+    };
+  }
+
+  function decodeBase64Utf8(base64Str) {
+    const binStr = atob(base64Str.replace(/\n/g, ""));
+    const bytes = Uint8Array.from(binStr, c => c.charCodeAt(0));
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+
+  function encodeBase64Utf8(str) {
+    const bytes = new TextEncoder().encode(str);
+    let binStr = "";
+    for (let i = 0; i < bytes.length; i++) {
+      binStr += String.fromCharCode(bytes[i]);
+    }
+    return btoa(binStr);
+  }
+
+  async function loadFromGitHub() {
+    const cfg = getConfig();
+    if (!cfg.owner || !cfg.repo) {
+      showMsg("GitHubユーザー名とリポジトリ名を入力してください。", false);
+      return;
+    }
+
+    const apiUrl = `https://api.github.com/repos/${cfg.owner}/${cfg.repo}/contents/${cfg.path}?ref=${cfg.branch}&t=${Date.now()}`;
+    const headers = { "Accept": "application/vnd.github+json" };
+    if (cfg.token) {
+      headers["Authorization"] = `Bearer ${cfg.token}`;
+    }
+
+    try {
+      const res = await fetch(apiUrl, { headers });
+      const data = await res.json();
+      if (!res.ok) {
+        showMsg("読込失敗: " + (data.message || res.statusText), false);
+        return;
+      }
+      currentSha = data.sha;
+      const content = decodeBase64Utf8(data.content);
+      document.getElementById("editor").value = content;
+      showMsg("GitHubから最新のJSONを読み込みました。", true);
+    } catch (e) {
+      showMsg("通信エラー: " + e.message, false);
+    }
+  }
+
+  async function saveToGitHub() {
+    const cfg = getConfig();
+    const jsonText = document.getElementById("editor").value;
+
+    if (!cfg.owner || !cfg.repo || !cfg.token) {
+      showMsg("ユーザー名・リポジトリ名・管理用トークンをすべて入力してください。", false);
+      return;
+    }
+
+    try {
+      JSON.parse(jsonText);
+    } catch (e) {
+      showMsg("JSONの書式にエラーがあります: " + e.message, false);
+      return;
+    }
+
+    const apiUrl = `https://api.github.com/repos/${cfg.owner}/${cfg.repo}/contents/${cfg.path}`;
+    const headers = {
+      "Accept": "application/vnd.github+json",
+      "Authorization": `Bearer ${cfg.token}`,
+      "Content-Type": "application/json"
+    };
+
+    try {
+      const checkRes = await fetch(`${apiUrl}?ref=${cfg.branch}&t=${Date.now()}`, { headers });
+      if (checkRes.ok) {
+        const checkData = await checkRes.json();
+        currentSha = checkData.sha;
+      } else if (checkRes.status === 404) {
+        currentSha = null;
+      }
+
+      const body = {
+        message: "Update dialogue.json via admin page",
+        content: encodeBase64Utf8(jsonText),
+        branch: cfg.branch
+      };
+      if (currentSha) {
+        body.sha = currentSha;
+      }
+
+      const putRes = await fetch(apiUrl, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify(body)
+      });
+      const result = await putRes.json();
+
+      if (putRes.ok) {
+        currentSha = result.content.sha;
+        showMsg("GitHubに保存しました！GitHub PagesのURLへ1〜2分以内に反映されます。", true);
+      } else {
+        showMsg("保存失敗（トークン権限やリポジトリ名を確認）: " + (result.message || putRes.statusText), false);
+      }
+    } catch (e) {
+      showMsg("通信エラー: " + e.message, false);
+    }
+  }
+
+  loadFromGitHub();
+</script>
+</body>
+</html>
